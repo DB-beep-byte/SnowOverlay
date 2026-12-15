@@ -14,7 +14,9 @@ import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -22,6 +24,8 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var button: Button
+    private lateinit var capsStatus: TextView
+    private lateinit var a11yButton: Button
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences(SnowService.PREFS, MODE_PRIVATE) }
 
@@ -64,22 +68,78 @@ class MainActivity : Activity() {
         addSlider(root, "Количество снежинок", SnowService.KEY_DENSITY, 20, 400, SnowService.DEFAULT_DENSITY)
         addSlider(root, "Скорость падения, %", SnowService.KEY_SPEED, 20, 300, SnowService.DEFAULT_SPEED)
 
+        // --- шапки на ярлыках ---
+        root.addView(TextView(this).apply {
+            text = "Снег на ярлыках"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setPadding(0, pad, 0, pad / 2)
+        })
+
+        root.addView(Switch(this).apply {
+            text = "Шапки снега на иконках"
+            setTextColor(Color.WHITE)
+            isChecked = prefs.getBoolean(SnowService.KEY_CAPS, true)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(SnowService.KEY_CAPS, checked).apply()
+                notifyService()
+            }
+        })
+
+        capsStatus = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#9FB4D0"))
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
+        root.addView(capsStatus)
+
+        a11yButton = Button(this).apply {
+            text = "Открыть спец. возможности"
+            setOnClickListener {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Найди «Снегопад» в списке и включи",
+                    Toast.LENGTH_LONG
+                ).show()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+        root.addView(a11yButton)
+
+        addSlider(root, "Размер шапок, %", SnowService.KEY_CAP_SIZE, 50, 200, 100)
+        addSlider(root, "Сдвиг шапок по вертикали, dp", SnowService.KEY_CAP_OFFSET, -30, 30, 0)
+
         root.addView(TextView(this).apply {
             text = "Касания проходят сквозь снег — телефоном можно пользоваться как обычно. " +
-                "Выключить можно здесь или кнопкой в шторке уведомлений."
+                "Выключить можно здесь или кнопкой в шторке уведомлений.\n\n" +
+                "Шапки появляются на рабочем столе и в списке приложений. Служба спец. возможностей " +
+                "только определяет, где лежат иконки: она ничего не нажимает и не сохраняет. " +
+                "Если у твоего лаунчера шапки сидят криво — поправь размер и сдвиг ползунками.\n\n" +
+                "Android 13+: если «Снегопад» серый в спец. возможностях, открой Настройки → Приложения → " +
+                "Снегопад → ⋮ → «Разрешить ограниченные настройки»."
             textSize = 13f
             gravity = Gravity.START
             setTextColor(Color.parseColor("#6C819E"))
             setPadding(0, pad, 0, 0)
         })
 
-        setContentView(root)
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0F1B2D"))
+            addView(root)
+        })
+    }
+
+    private fun notifyService() {
+        if (SnowService.running) {
+            startService(Intent(this, SnowService::class.java).setAction(SnowService.ACTION_UPDATE))
+        }
     }
 
     private fun addSlider(root: LinearLayout, title: String, key: String, min: Int, max: Int, def: Int) {
         val label = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 15f
+            setPadding(0, 16, 0, 8)
         }
         val bar = SeekBar(this).apply {
             this.max = max - min
@@ -94,9 +154,7 @@ class MainActivity : Activity() {
                 render()
                 if (!fromUser) return
                 prefs.edit().putInt(key, p + min).apply()
-                if (SnowService.running) {
-                    startService(Intent(this@MainActivity, SnowService::class.java).setAction(SnowService.ACTION_UPDATE))
-                }
+                notifyService()
             }
 
             override fun onStartTrackingTouch(s: SeekBar) {}
@@ -104,7 +162,6 @@ class MainActivity : Activity() {
         })
         root.addView(label)
         root.addView(bar)
-        label.setPadding(0, 0, 0, 8)
     }
 
     private fun toggle() {
@@ -137,6 +194,14 @@ class MainActivity : Activity() {
             else -> "Снег выключен"
         }
         button.text = if (on) "Выключить снег" else "Включить снег"
+
+        val connected = SnowState.connected
+        capsStatus.text = if (connected) {
+            "Доступ к иконкам включён ✓"
+        } else {
+            "Чтобы шапки лежали на ярлыках, включи «Снегопад» в спец. возможностях."
+        }
+        a11yButton.visibility = if (connected) android.view.View.GONE else android.view.View.VISIBLE
     }
 
     override fun onResume() {

@@ -23,6 +23,9 @@ class SnowService : Service() {
         const val PREFS = "snow"
         const val KEY_DENSITY = "density" // количество снежинок
         const val KEY_SPEED = "speed"     // скорость, %
+        const val KEY_CAPS = "caps"           // шапки на ярлыках вкл/выкл
+        const val KEY_CAP_SIZE = "capsize"    // размер шапок, %
+        const val KEY_CAP_OFFSET = "capoff"   // сдвиг шапок по вертикали, dp
         const val DEFAULT_DENSITY = 120
         const val DEFAULT_SPEED = 100
         private const val CHANNEL = "snow"
@@ -81,9 +84,13 @@ class SnowService : Service() {
 
     private fun applyPrefs() {
         val p = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val d = resources.displayMetrics.density
         snow?.configure(
             p.getInt(KEY_DENSITY, DEFAULT_DENSITY),
-            p.getInt(KEY_SPEED, DEFAULT_SPEED) / 100f
+            p.getInt(KEY_SPEED, DEFAULT_SPEED) / 100f,
+            p.getBoolean(KEY_CAPS, true),
+            p.getInt(KEY_CAP_SIZE, 100) / 100f,
+            p.getInt(KEY_CAP_OFFSET, 0) * d
         )
     }
 
