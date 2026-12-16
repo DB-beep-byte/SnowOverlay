@@ -20,6 +20,10 @@ object OverlayState {
     @Volatile
     var sensitiveActive = false
 
+    /** Приложение на экране сейчас (по данным службы спец. возможностей), null — неизвестно. */
+    @Volatile
+    var currentPkg: String? = null
+
     /** Лаунчер сейчас листают — шапки на иконках скрыты, чтобы не «ехали» за пальцем с опозданием. */
     @Volatile
     var capsHidden = false

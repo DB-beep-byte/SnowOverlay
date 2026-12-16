@@ -50,6 +50,7 @@ class OverlayService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences(Keys.PREFS, MODE_PRIVATE) }
+    private val appsPrefs by lazy { getSharedPreferences(Keys.APPS_PREFS, MODE_PRIVATE) }
     private var wm: WindowManager? = null
     private var view: OverlayView? = null
     private var cfg: EffectConfig? = null
@@ -118,15 +119,23 @@ class OverlayService : Service() {
     fun evaluate() {
         val c = cfg ?: return
         if (!running) return
+        // правило для приложения на экране (нужны спец. возможности — иначе приложение неизвестно)
+        val pkg = OverlayState.currentPkg
+        var rule = Keys.NO_RULE
+        if (pkg != null && pkg != packageName) rule = appsPrefs.getInt(pkg, Keys.NO_RULE)
+        val appHidden = pkg != null && pkg != packageName &&
+            (rule == -1 || (rule == Keys.NO_RULE && c.appOnly))
         val hidden = OverlayState.manualPause ||
             SystemClock.elapsedRealtime() < OverlayState.hideUntil ||
             (c.autopause && OverlayState.sensitiveActive) ||
+            appHidden ||
             !c.inSchedule()
         if (hidden) {
             if (view != null) detach()
         } else if (view == null) {
             if (!attach() && !canHost()) stopSelf()
         }
+        view?.setOverride(if (rule in 0 until Effects.list.size) rule else -1)
     }
 
     /** Нажатие в точке (x, y): частицы рядом отталкиваются. */

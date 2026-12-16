@@ -144,6 +144,8 @@ class OverlayView(context: Context) : View(context) {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     }
     private var curEffect = 0
+    private var drawEffect = 0 // эффект, который рисуется сейчас (с учётом правила для приложения)
+    private var override = -1
     private var lastCfgEffect = -1
     private var lastSwitch = 0f
     private var last = 0L
@@ -228,6 +230,11 @@ class OverlayView(context: Context) : View(context) {
         }
         capsVersion = -1
         postInvalidateOnAnimation()
+    }
+
+    /** Эффект, заданный для приложения на экране (−1 — без правила, рисуем обычный). */
+    fun setOverride(effect: Int) {
+        override = effect
     }
 
     /** Нажатие в точке экрана: частицы рядом отталкиваются, по месту нажатия расходится кольцо. */
@@ -324,7 +331,8 @@ class OverlayView(context: Context) : View(context) {
             curEffect = n
             lastSwitch = time
         }
-        val spec = Effects.list[curEffect]
+        drawEffect = if (override in 0 until Effects.list.size) override else curEffect
+        val spec = Effects.list[drawEffect]
 
         val w = width.toFloat()
         val h = height.toFloat()
@@ -513,7 +521,7 @@ class OverlayView(context: Context) : View(context) {
     // ---------- спрайты ----------
 
     private fun sprite(c: EffectConfig, spec: EffectSpec, shape: Int, rgb: Int): Bitmap {
-        val key = (curEffect.toLong() shl 40) or (shape.toLong() shl 32) or (rgb.toLong() and 0xFFFFFF)
+        val key = (drawEffect.toLong() shl 40) or (shape.toLong() shl 32) or (rgb.toLong() and 0xFFFFFF)
         val cached = sprites[key]
         if (cached != null) return cached
         if (sprites.size > 160) sprites.clear()

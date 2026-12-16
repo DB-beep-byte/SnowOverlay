@@ -114,6 +114,7 @@ class OverlayAccessibilityService : AccessibilityService() {
         instance = null
         OverlayState.connected = false
         OverlayState.sensitiveActive = false
+        OverlayState.currentPkg = null
         OverlayState.setCaps(emptyList())
         OverlayService.instance?.rehost() // вернуть окно в обычный слой (или остановиться)
         return super.onUnbind(intent)
@@ -144,10 +145,16 @@ class OverlayAccessibilityService : AccessibilityService() {
         // окно Google / системных разрешений?
         if (pkg != null && pkg !in IGNORE) {
             val sensitive = pkg in SENSITIVE
+            var changed = false
             if (sensitive != OverlayState.sensitiveActive) {
                 OverlayState.sensitiveActive = sensitive
-                OverlayService.instance?.evaluate()
+                changed = true
             }
+            if (pkg != OverlayState.currentPkg) {
+                OverlayState.currentPkg = pkg // эффект «для приложения» зависит от того, что на экране
+                changed = true
+            }
+            if (changed) OverlayService.instance?.evaluate()
         }
 
         // шапки на иконках лаунчера

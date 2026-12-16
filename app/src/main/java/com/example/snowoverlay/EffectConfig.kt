@@ -7,6 +7,9 @@ import java.util.Calendar
 /** Ключи настроек. */
 object Keys {
     const val PREFS = "effects"
+    const val APPS_PREFS = "effects_apps" // пакет приложения -> эффект (-1 выкл)
+    const val NO_RULE = 99
+    const val APP_ONLY = "apponly"
     const val EFFECT = "effect"
     const val DENSITY = "density"
     const val SPEED = "speed"
@@ -116,6 +119,7 @@ class EffectConfig(p: SharedPreferences) {
 
     val touch = p.getBoolean(Keys.TOUCH, true)
     val touchPower = p.getInt(Keys.TOUCH_POWER, Defaults.TOUCH_POWER)
+    val appOnly = p.getBoolean(Keys.APP_ONLY, false)
     val tilt = p.getBoolean(Keys.TILT, true)
     val tiltPower = p.getInt(Keys.TILT_POWER, Defaults.TILT_POWER)
 

@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -54,6 +55,11 @@ class MainActivity : Activity() {
     private lateinit var customSwitch: Switch
     private lateinit var particleInfo: TextView
     private lateinit var thumbs: LinearLayout
+    private lateinit var appsHolder: LinearLayout
+    private val appSubs = HashMap<String, TextView>()
+    private val appsPrefs by lazy { getSharedPreferences(Keys.APPS_PREFS, MODE_PRIVATE) }
+
+    private class AppItem(val pkg: String, val label: String, val icon: Drawable?)
     private lateinit var swatch: View
     private lateinit var startBtn: Button
     private lateinit var endBtn: Button
@@ -95,12 +101,12 @@ class MainActivity : Activity() {
 
         // вкладки
         val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val titles = listOf("Главная", "Эффекты", "Вид", "Система")
+        val titles = listOf("Главная", "Эффекты", "Вид", "Приложения", "Система")
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (i in titles.indices) {
             val btn = TextView(this).apply {
                 text = titles[i]
-                textSize = 13f
+                textSize = 11.5f
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 setPadding(0, dp(10), 0, dp(10))
@@ -132,7 +138,8 @@ class MainActivity : Activity() {
         buildHomeTab(tabs[0])
         buildEffectsTab(tabs[1])
         buildLookTab(tabs[2])
-        buildSystemTab(tabs[3])
+        buildAppsTab(tabs[3])
+        buildSystemTab(tabs[4])
 
         setContentView(root)
         selectTab(0)
@@ -543,6 +550,127 @@ class MainActivity : Activity() {
         swatch.background = round(color, 8)
     }
 
+    // ---------- вкладка «Приложения» ----------
+
+    private fun buildAppsTab(tab: LinearLayout) {
+        val c = card(tab, "Эффект для приложений")
+        switchRow(c, "Только в выбранных приложениях", Keys.APP_ONLY, false) { refreshAppSubtitles() }
+        note(
+            c, "Нажми на приложение и выбери для него свой эффект или выключи эффект в нём совсем. " +
+                "Если включено «только в выбранных», эффект виден лишь там, где ты что-то выбрал " +
+                "(рабочий стол тоже в списке). Работает через спец. возможности."
+        )
+        appsHolder = card(tab)
+        appsHolder.addView(TextView(this).apply {
+            text = "Загружаю список приложений…"
+            textSize = 14f
+            setTextColor(DIM)
+        })
+        Thread {
+            val items = loadApps()
+            runOnUiThread { fillApps(items) }
+        }.start()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun loadApps(): List<AppItem> {
+        val pm = packageManager
+        val out = LinkedHashMap<String, AppItem>()
+        fun add(intent: Intent, suffix: String) {
+            for (ri in pm.queryIntentActivities(intent, 0)) {
+                val pkg = ri.activityInfo.packageName
+                if (pkg == packageName || out.containsKey(pkg)) continue
+                val icon = try {
+                    ri.loadIcon(pm)
+                } catch (e: Exception) {
+                    null
+                }
+                out[pkg] = AppItem(pkg, ri.loadLabel(pm).toString() + suffix, icon)
+            }
+        }
+        add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), " (рабочий стол)")
+        add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), "")
+        return out.values.sortedBy { it.label.lowercase() }
+    }
+
+    private fun fillApps(items: List<AppItem>) {
+        appsHolder.removeAllViews()
+        appSubs.clear()
+        for (item in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(8))
+                setOnClickListener { chooseEffect(item) }
+            }
+            row.addView(
+                ImageView(this).apply { setImageDrawable(item.icon) },
+                LinearLayout.LayoutParams(dp(36), dp(36))
+            )
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+            }
+            col.addView(TextView(this).apply {
+                text = item.label
+                textSize = 15f
+                setTextColor(Color.WHITE)
+            })
+            val sub = TextView(this).apply {
+                textSize = 12.5f
+                setTextColor(DIM)
+            }
+            appSubs[item.pkg] = sub
+            col.addView(sub)
+            row.addView(col)
+            appsHolder.addView(row)
+        }
+        if (items.isEmpty()) {
+            appsHolder.addView(TextView(this).apply {
+                text = "Список приложений недоступен"
+                setTextColor(DIM)
+            })
+        }
+        refreshAppSubtitles()
+    }
+
+    private fun chooseEffect(item: AppItem) {
+        val names = ArrayList<String>()
+        names.add("По умолчанию")
+        names.add("Выключить эффект")
+        for (e in Effects.list) names.add("${e.emoji}  ${e.title}")
+        android.app.AlertDialog.Builder(this)
+            .setTitle(item.label)
+            .setItems(names.toTypedArray()) { _, which ->
+                val ed = appsPrefs.edit()
+                if (which == 0) {
+                    ed.remove(item.pkg)
+                } else if (which == 1) {
+                    ed.putInt(item.pkg, -1)
+                } else {
+                    ed.putInt(item.pkg, which - 2)
+                }
+                ed.apply()
+                refreshAppSubtitles()
+            }
+            .show()
+    }
+
+    private fun refreshAppSubtitles() {
+        val only = prefs.getBoolean(Keys.APP_ONLY, false)
+        for ((pkg, tv) in appSubs) {
+            val v = appsPrefs.getInt(pkg, Keys.NO_RULE)
+            tv.text = when {
+                v == Keys.NO_RULE -> if (only) "эффекта нет" else "как везде"
+                v < 0 -> "выключено"
+                else -> {
+                    val e = Effects.list[v.coerceIn(0, Effects.list.size - 1)]
+                    "${e.emoji} ${e.title}"
+                }
+            }
+        }
+    }
+
     // ---------- вкладка «Система» ----------
 
     private fun buildSystemTab(tab: LinearLayout) {
@@ -572,6 +700,7 @@ class MainActivity : Activity() {
         val r = card(tab, "Сброс")
         button(r, "Сбросить все настройки") {
             prefs.edit().clear().apply()
+            appsPrefs.edit().clear().apply()
             Particles.files(this).forEach { it.delete() }
             toast("Настройки сброшены")
             recreate()
