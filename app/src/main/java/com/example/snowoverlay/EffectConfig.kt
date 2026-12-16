@@ -39,6 +39,8 @@ object Keys {
     const val BATTERY = "battery"
     const val AUTOSTART = "autostart"
     const val AUTOPAUSE = "autopause"
+    const val TOUCH = "touch"
+    const val TOUCH_POWER = "touchpower"
 }
 
 /** Значения по умолчанию — одни и те же для экрана настроек и для рисования. */
@@ -64,6 +66,7 @@ object Defaults {
     const val CAP_OFFSET = 0
     const val SCHED_START = 20 * 60
     const val SCHED_END = 8 * 60
+    const val TOUCH_POWER = 100
 }
 
 /** Снимок всех настроек. Создаётся заново при каждом изменении. */
@@ -107,6 +110,9 @@ class EffectConfig(p: SharedPreferences) {
 
     val battery = p.getBoolean(Keys.BATTERY, false)
     val autopause = p.getBoolean(Keys.AUTOPAUSE, true)
+
+    val touch = p.getBoolean(Keys.TOUCH, true)
+    val touchPower = p.getInt(Keys.TOUCH_POWER, Defaults.TOUCH_POWER)
 
     /** Попадает ли текущее время в окно расписания (если расписание выключено — всегда да). */
     fun inSchedule(): Boolean {

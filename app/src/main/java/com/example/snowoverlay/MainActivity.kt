@@ -268,6 +268,14 @@ class MainActivity : Activity() {
                 "Остановить или поставить на паузу можно и кнопками в шторке уведомлений."
         )
 
+        val t = card(tab, "Эффект касания")
+        switchRow(t, "Брызги частиц при тапе по экрану", Keys.TOUCH, true)
+        slider(t, "Сила", Keys.TOUCH_POWER, 20, 200, Defaults.TOUCH_POWER, " %")
+        note(
+            t, "Работает через спец. возможности: эффект появляется в месте нажатой кнопки или иконки. " +
+                "Нажатия по-прежнему проходят в приложения — экран не блокируется."
+        )
+
         val acc = card(tab, "Спец. возможности")
         a11yStatus = TextView(this).apply {
             textSize = 14f

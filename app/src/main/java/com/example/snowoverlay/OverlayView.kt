@@ -44,10 +44,14 @@ class OverlayView(context: Context) : View(context) {
         var rot = 0f
         var dir = 1f
         var delay = 0f
+        var life = 0f
+        var maxLife = 0f
+        var size = 0f
     }
 
     private val dp = resources.displayMetrics.density
     private val ps = ArrayList<P>()
+    private val bursts = ArrayList<P>()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -136,6 +140,44 @@ class OverlayView(context: Context) : View(context) {
         if (!c.randomMode) curEffect = c.effect
         capsVersion = -1
         postInvalidateOnAnimation()
+    }
+
+    /** Эффект касания: брызги частиц из точки экрана (sx, sy) и лёгкий толчок соседним частицам. */
+    fun burst(sx: Float, sy: Float) {
+        val c = cfg ?: return
+        if (!c.touch) return
+        getLocationOnScreen(loc)
+        val x = sx - loc[0]
+        val y = sy - loc[1]
+        val spec = Effects.list[curEffect]
+        val power = c.touchPower / 100f
+        val n = (14 * power).toInt().coerceIn(4, 40)
+        for (i in 0 until n) {
+            val p = newParticle(0f, 0f, true)
+            val ang = Random.nextFloat() * 6.2832f
+            val v = (60f + Random.nextFloat() * 200f) * dp * power
+            p.x = x
+            p.y = y
+            p.vx = cos(ang) * v
+            p.vy = sin(ang) * v - 80f * dp
+            p.maxLife = 0.7f + Random.nextFloat() * 0.6f
+            p.life = p.maxLife
+            p.size = spec.sizeMin + (spec.sizeMax - spec.sizeMin) * Random.nextFloat()
+            bursts.add(p)
+        }
+        while (bursts.size > 120) bursts.removeAt(0)
+        // толчок обычным частицам рядом
+        val reach = 110f * dp
+        for (p in ps) {
+            val dx = p.x - x
+            val dy = p.y - y
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (dist < reach && dist > 1f) {
+                val k = (1f - dist / reach) * 45f * dp * power
+                p.x += dx / dist * k
+                p.y += dy / dist * k
+            }
+        }
     }
 
     private fun newParticle(w: Float, h: Float, anywhere: Boolean): P {
@@ -299,6 +341,39 @@ class OverlayView(context: Context) : View(context) {
                 drawBitmapParticle(canvas, bmp, p, r, a)
             } else {
                 drawParticle(canvas, c, spec, p, spec.shapes[p.shapeIdx % spec.shapes.size], r, a, rgb, glow)
+            }
+        }
+
+        // брызги от касаний
+        if (bursts.isNotEmpty()) {
+            val it = bursts.iterator()
+            while (it.hasNext()) {
+                val p = it.next()
+                p.life -= dt
+                if (p.life <= 0f) {
+                    it.remove()
+                    continue
+                }
+                p.vy += 420f * dp * dt
+                p.vx *= (1f - 1.5f * dt)
+                p.x += p.vx * dt
+                p.y += p.vy * dt
+                p.rot += (p.uSpin - 0.5f) * 6f * dt
+                val r = p.size * dp * sizeF
+                val a = (p.life / p.maxLife).coerceIn(0f, 1f) * opac
+                val rgb = when (c.colorMode) {
+                    1 -> c.customRgb
+                    2 -> p.rainbow
+                    else -> spec.palette[p.colorIdx % spec.palette.size]
+                }
+                val bmp = bitmap
+                if (bmp != null) {
+                    drawBitmapParticle(canvas, bmp, p, r, a)
+                } else {
+                    var shape = spec.shapes[p.shapeIdx % spec.shapes.size]
+                    if (shape == Shape.STREAK) shape = Shape.DOT
+                    drawParticle(canvas, c, spec, p, shape, r, a, rgb, glow)
+                }
             }
         }
 

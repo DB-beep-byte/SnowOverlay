@@ -133,6 +133,11 @@ class OverlayService : Service() {
         }
     }
 
+    /** Тап на экране в точке (x, y) — показать эффект касания. */
+    fun touch(x: Float, y: Float) {
+        view?.burst(x, y)
+    }
+
     /** Служба спец. возможностей подключилась или отключилась — окно нужно пересоздать в нужном слое. */
     fun rehost() {
         if (!running) return

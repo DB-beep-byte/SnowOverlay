@@ -63,7 +63,22 @@ class OverlayAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!OverlayService.running || pending) return
+        if (!OverlayService.running) return
+        // эффект касания: тап по кнопке/иконке — брызги из центра нажатого элемента
+        val type = event?.eventType
+        if (type == AccessibilityEvent.TYPE_VIEW_CLICKED || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
+            val on = getSharedPreferences(Keys.PREFS, MODE_PRIVATE).getBoolean(Keys.TOUCH, true)
+            if (on) {
+                val src = event?.source
+                if (src != null) {
+                    val r = Rect()
+                    src.getBoundsInScreen(r)
+                    if (!r.isEmpty) OverlayService.instance?.touch(r.exactCenterX(), r.exactCenterY())
+                }
+            }
+            return
+        }
+        if (pending) return
         val capsOn = getSharedPreferences(Keys.PREFS, MODE_PRIVATE).getBoolean(Keys.CAPS, true)
         // без шапок интересует только смена окна
         if (!capsOn && event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
