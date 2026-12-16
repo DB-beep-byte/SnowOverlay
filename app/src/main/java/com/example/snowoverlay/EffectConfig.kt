@@ -41,6 +41,8 @@ object Keys {
     const val AUTOPAUSE = "autopause"
     const val TOUCH = "touch"
     const val TOUCH_POWER = "touchpower"
+    const val TILT = "tilt"
+    const val TILT_POWER = "tiltpower"
 }
 
 /** Значения по умолчанию — одни и те же для экрана настроек и для рисования. */
@@ -67,6 +69,7 @@ object Defaults {
     const val SCHED_START = 20 * 60
     const val SCHED_END = 8 * 60
     const val TOUCH_POWER = 100
+    const val TILT_POWER = 100
 }
 
 /** Снимок всех настроек. Создаётся заново при каждом изменении. */
@@ -113,6 +116,8 @@ class EffectConfig(p: SharedPreferences) {
 
     val touch = p.getBoolean(Keys.TOUCH, true)
     val touchPower = p.getInt(Keys.TOUCH_POWER, Defaults.TOUCH_POWER)
+    val tilt = p.getBoolean(Keys.TILT, true)
+    val tiltPower = p.getInt(Keys.TILT_POWER, Defaults.TILT_POWER)
 
     /** Попадает ли текущее время в окно расписания (если расписание выключено — всегда да). */
     fun inSchedule(): Boolean {

@@ -20,6 +20,8 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -51,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var a11yBtn: Button
     private lateinit var customSwitch: Switch
     private lateinit var particleInfo: TextView
+    private lateinit var thumbs: LinearLayout
     private lateinit var swatch: View
     private lateinit var startBtn: Button
     private lateinit var endBtn: Button
@@ -324,28 +327,27 @@ class MainActivity : Activity() {
         switchRow(r, "Менять эффект случайно", Keys.RANDOM_MODE, false)
         slider(r, "Как часто менять", Keys.RANDOM_SEC, 5, 300, Defaults.RANDOM_SEC, " с")
 
-        val p = card(tab, "Своя частица (PNG)")
+        val p = card(tab, "Свои картинки (PNG)")
         particleInfo = TextView(this).apply {
             textSize = 13f
             setTextColor(DIM)
         }
         p.addView(particleInfo)
-        customSwitch = switchRow(p, "Рисовать свою картинку вместо частиц", Keys.CUSTOM_IMG, false) {
-            refreshParticleInfo()
+        customSwitch = switchRow(p, "Рисовать свои картинки вместо частиц", Keys.CUSTOM_IMG, false)
+        thumbs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
         }
-        button(p, "Загрузить картинку") { pickImage() }
-        button(p, "Убрать свою картинку") {
-            File(filesDir, OverlayService.PARTICLE_FILE).delete()
-            prefs.edit().putBoolean(Keys.CUSTOM_IMG, false).putLong(Keys.IMG_STAMP, 0L).apply()
-            customSwitch.isChecked = false
-            refreshParticleInfo()
-        }
+        p.addView(HorizontalScrollView(this).apply { addView(thumbs) })
+        button(p, "Добавить картинки") { pickImage() }
+        button(p, "Убрать все картинки") { clearParticles() }
         note(
-            p, "Лучше всего подходит PNG с прозрачным фоном. Картинка падает вместо частиц выбранного эффекта; " +
+            p, "Можно выбрать сразу несколько (до ${Particles.MAX}): каждая частица берёт случайную. " +
+                "Нажми на миниатюру, чтобы убрать одну картинку. Лучше всего подходит PNG с прозрачным фоном; " +
                 "размер, скорость, ветер, прозрачность и остальные настройки работают так же."
         )
         refreshEffects()
-        refreshParticleInfo()
+        refreshParticles()
     }
 
     private fun refreshEffects() {
@@ -355,15 +357,51 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshParticleInfo() {
-        val has = File(filesDir, OverlayService.PARTICLE_FILE).exists()
-        particleInfo.text = if (has) "Картинка загружена ✓" else "Картинка не загружена"
+    private fun refreshParticles() {
+        val files = Particles.files(this)
+        particleInfo.text =
+            if (files.isEmpty()) "Картинок нет" else "Загружено: ${files.size} из ${Particles.MAX}"
+        thumbs.removeAllViews()
+        for (f in files) {
+            val bmp = (try {
+                BitmapFactory.decodeFile(f.path)
+            } catch (e: Exception) {
+                null
+            }) ?: continue
+            thumbs.addView(
+                ImageView(this).apply {
+                    setImageBitmap(bmp)
+                    background = round(TAB_OFF, 10)
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setOnClickListener {
+                        f.delete()
+                        particlesChanged()
+                        refreshParticles()
+                    }
+                },
+                LinearLayout.LayoutParams(dp(60), dp(60)).apply { rightMargin = dp(8) }
+            )
+        }
+    }
+
+    /** Список картинок изменился: сообщаем сервису и выключаем режим, если картинок не осталось. */
+    private fun particlesChanged() {
+        prefs.edit().putLong(Keys.IMG_STAMP, System.currentTimeMillis()).apply()
+        if (Particles.files(this).isEmpty()) customSwitch.isChecked = false
+    }
+
+    private fun clearParticles() {
+        Particles.files(this).forEach { it.delete() }
+        particlesChanged()
+        refreshParticles()
     }
 
     private fun pickImage() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         try {
             startActivityForResult(i, REQ_IMG)
@@ -375,13 +413,37 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_IMG && resultCode == RESULT_OK) {
-            data?.data?.let { saveParticle(it) }
+        if (requestCode != REQ_IMG || resultCode != RESULT_OK || data == null) return
+        val uris = ArrayList<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+        } else {
+            data.data?.let { uris.add(it) }
         }
+        var added = 0
+        for (u in uris) {
+            if (Particles.files(this).size >= Particles.MAX) {
+                toast("Максимум ${Particles.MAX} картинок")
+                break
+            }
+            if (saveParticle(u)) added++
+        }
+        if (added > 0) {
+            prefs.edit()
+                .putLong(Keys.IMG_STAMP, System.currentTimeMillis())
+                .putBoolean(Keys.CUSTOM_IMG, true)
+                .apply()
+            customSwitch.isChecked = true
+            toast("Добавлено: $added")
+        } else if (uris.isNotEmpty()) {
+            toast("Не удалось открыть картинку")
+        }
+        refreshParticles()
     }
 
-    private fun saveParticle(uri: Uri) {
-        try {
+    private fun saveParticle(uri: Uri): Boolean {
+        return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
@@ -396,18 +458,12 @@ class MainActivity : Activity() {
                     bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true
                 )
             }
-            File(filesDir, OverlayService.PARTICLE_FILE).outputStream().use {
+            File(Particles.dir(this), "p_${System.nanoTime()}.png").outputStream().use {
                 bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
-            prefs.edit()
-                .putLong(Keys.IMG_STAMP, System.currentTimeMillis())
-                .putBoolean(Keys.CUSTOM_IMG, true)
-                .apply()
-            customSwitch.isChecked = true
-            refreshParticleInfo()
-            toast("Картинка загружена")
+            true
         } catch (e: Exception) {
-            toast("Не удалось открыть картинку")
+            false
         }
     }
 
@@ -425,6 +481,8 @@ class MainActivity : Activity() {
         val w = card(tab, "Ветер и движение")
         slider(w, "Ветер (минус — влево, плюс — вправо)", Keys.WIND, -100, 100, Defaults.WIND)
         switchRow(w, "Порывы ветра", Keys.GUSTS, false)
+        switchRow(w, "Наклон телефона меняет угол падения", Keys.TILT, true)
+        slider(w, "Сила наклона", Keys.TILT_POWER, 20, 200, Defaults.TILT_POWER, " %")
         slider(w, "Покачивание", Keys.SWAY, 0, 200, Defaults.SWAY, " %")
         switchRow(w, "Физика: отскок от краёв экрана", Keys.BOUNCE, false)
 
@@ -514,7 +572,7 @@ class MainActivity : Activity() {
         val r = card(tab, "Сброс")
         button(r, "Сбросить все настройки") {
             prefs.edit().clear().apply()
-            File(filesDir, OverlayService.PARTICLE_FILE).delete()
+            Particles.files(this).forEach { it.delete() }
             toast("Настройки сброшены")
             recreate()
         }
@@ -588,6 +646,6 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
-        refreshParticleInfo()
+        refreshParticles()
     }
 }

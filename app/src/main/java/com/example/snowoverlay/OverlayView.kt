@@ -7,6 +7,11 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.Surface
 import android.view.View
 import kotlin.math.PI
 import kotlin.math.abs
@@ -110,7 +115,34 @@ class OverlayView(context: Context) : View(context) {
     private val loc = IntArray(2)
 
     private var cfg: EffectConfig? = null
-    private var bitmap: Bitmap? = null
+    private var images: List<Bitmap> = emptyList()
+
+    // наклон телефона: направление «вниз» в координатах экрана, сглаженное (−1..1)
+    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val tiltSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+        ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private var tiltX = 0f
+    private var tiltY = 1f
+    private var tiltRegistered = false
+    private var attached = false
+    private val tiltListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val ax = e.values[0]
+            val ay = e.values[1]
+            val gx: Float
+            val gy: Float
+            when (display?.rotation ?: Surface.ROTATION_0) {
+                Surface.ROTATION_90 -> { gx = ay; gy = ax }
+                Surface.ROTATION_180 -> { gx = ax; gy = -ay }
+                Surface.ROTATION_270 -> { gx = -ay; gy = -ax }
+                else -> { gx = -ax; gy = ay }
+            }
+            tiltX += (gx / 9.81f - tiltX) * 0.12f
+            tiltY += (gy / 9.81f - tiltY) * 0.12f
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
     private var curEffect = 0
     private var lastCfgEffect = -1
     private var lastSwitch = 0f
@@ -152,11 +184,36 @@ class OverlayView(context: Context) : View(context) {
         path.close()
     }
 
-    /** Применяет новые настройки (и свою картинку, если она включена). */
-    fun configure(c: EffectConfig, bmp: Bitmap?) {
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        attached = true
+        updateTilt()
+    }
+
+    override fun onDetachedFromWindow() {
+        attached = false
+        updateTilt()
+        super.onDetachedFromWindow()
+    }
+
+    /** Датчик наклона включён, только пока окно на экране и функция включена. */
+    private fun updateTilt() {
+        val want = attached && (cfg?.tilt == true) && tiltSensor != null
+        if (want && !tiltRegistered) {
+            sensorManager.registerListener(tiltListener, tiltSensor, SensorManager.SENSOR_DELAY_UI)
+            tiltRegistered = true
+        } else if (!want && tiltRegistered) {
+            sensorManager.unregisterListener(tiltListener)
+            tiltRegistered = false
+        }
+    }
+
+    /** Применяет новые настройки (и свои картинки, если они включены). */
+    fun configure(c: EffectConfig, imgs: List<Bitmap>) {
         val prevRandom = cfg?.randomMode ?: false
         cfg = c
-        bitmap = if (c.customImage) bmp else null
+        images = if (c.customImage) imgs else emptyList()
+        updateTilt()
         if (c.effect != lastCfgEffect || (c.randomMode && !prevRandom)) {
             lastCfgEffect = c.effect
             curEffect = c.effect
@@ -303,6 +360,11 @@ class OverlayView(context: Context) : View(context) {
         val gust = if (c.gusts) 1f + 0.7f * sin(time * 0.45f) * sin(time * 0.17f + 1f) else 1f
         val wind = (c.wind / 100f) * 70f * dp * gust
 
+        // наклон: боковой снос и замедление, когда телефон лежит плашмя
+        val tiltOn = c.tilt && tiltRegistered
+        val tiltWind = if (tiltOn) tiltX.coerceIn(-1f, 1f) * 160f * dp * (c.tiltPower / 100f) else 0f
+        val fallF = if (tiltOn) 0.35f + 0.65f * tiltY.coerceIn(0f, 1f) else 1f
+
         for (i in 0 until ps.size) {
             val p = ps[i]
             if (p.delay > 0f) {
@@ -319,8 +381,8 @@ class OverlayView(context: Context) : View(context) {
             val swayV = sin(time * 0.9f + p.uPhase * 6.2832f) *
                 (10f + 20f * (0.5f + (p.uAmp - 0.5f) * vari)) * dp * spec.sway * swayF
 
-            p.vy = fall
-            p.vx = wind * (0.6f + 0.8f * z) + swayV
+            p.vy = fall * fallF
+            p.vx = (wind + tiltWind) * (0.6f + 0.8f * z) + swayV
             p.y += (p.vy + p.iy) * dt
             p.x += (p.vx * p.dir + p.ix) * dt
             p.ix *= decay
@@ -361,9 +423,9 @@ class OverlayView(context: Context) : View(context) {
                 a *= 0.35f + 0.65f * (0.5f + 0.5f * sin(time * (2f + 3f * p.uTw) + p.uPhase * 6.2832f))
             }
 
-            val img = bitmap
-            if (img != null) {
-                drawImage(canvas, img, p, r, a)
+            val imgs = images
+            if (imgs.isNotEmpty()) {
+                drawImage(canvas, imgs[p.shapeIdx % imgs.size], p, r, a)
                 continue
             }
             val rgb = when (c.colorMode) {

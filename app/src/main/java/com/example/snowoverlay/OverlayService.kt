@@ -53,7 +53,7 @@ class OverlayService : Service() {
     private var wm: WindowManager? = null
     private var view: OverlayView? = null
     private var cfg: EffectConfig? = null
-    private var bmp: Bitmap? = null
+    private var bmps: List<Bitmap> = emptyList()
     private var bmpStamp = -1L
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -103,18 +103,14 @@ class OverlayService : Service() {
         val c = EffectConfig(prefs)
         cfg = c
         if (c.customImage) {
-            if (bmp == null || bmpStamp != c.imgStamp) {
-                bmp = try {
-                    BitmapFactory.decodeFile(File(filesDir, PARTICLE_FILE).path)
-                } catch (e: Exception) {
-                    null
-                }
+            if (bmps.isEmpty() || bmpStamp != c.imgStamp) {
+                bmps = Particles.load(this)
                 bmpStamp = c.imgStamp
             }
         } else {
-            bmp = null
+            bmps = emptyList()
         }
-        view?.configure(c, bmp)
+        view?.configure(c, bmps)
         evaluate()
     }
 
@@ -153,13 +149,13 @@ class OverlayService : Service() {
         val c = cfg ?: return false
         val a11y = OverlayAccessibilityService.instance
         if (a11y != null && tryAdd(a11y, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)) {
-            view?.configure(c, bmp)
+            view?.configure(c, bmps)
             return true
         }
         if (Settings.canDrawOverlays(this) &&
             tryAdd(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
         ) {
-            view?.configure(c, bmp)
+            view?.configure(c, bmps)
             return true
         }
         return false
