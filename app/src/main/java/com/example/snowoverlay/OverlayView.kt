@@ -4,23 +4,30 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import android.view.View
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
  * Прозрачный View: рисует частицы выбранного эффекта и снежные шапки на иконках лаунчера.
- * У частицы хранятся только случайные «зерна» (u*) — все размеры, скорости и цвета считаются
+ *
+ * Скорость: каждая форма (звезда, сердце, лист…) один раз рисуется в маленькую картинку-спрайт
+ * вместе с размытием и свечением, а в кадре частица — это один drawBitmap с матрицей. Так 400 частиц
+ * со свечением и размытием не тормозят.
+ *
+ * У частицы хранятся только случайные «зерна» (u*) — размеры, скорости и цвета считаются
  * из текущих настроек в каждом кадре, поэтому ползунки действуют мгновенно и без рывков.
  */
 class OverlayView(context: Context) : View(context) {
@@ -30,6 +37,8 @@ class OverlayView(context: Context) : View(context) {
         var y = 0f
         var vx = 0f
         var vy = 0f
+        var ix = 0f // импульс от нажатия (затухает)
+        var iy = 0f
         var uSize = 0f
         var uSpeed = 0f
         var uPhase = 0f
@@ -40,28 +49,44 @@ class OverlayView(context: Context) : View(context) {
         var uTw = 0f
         var colorIdx = 0
         var shapeIdx = 0
-        var rainbow = 0
+        var hueIdx = 0
         var rot = 0f
         var dir = 1f
         var delay = 0f
-        var life = 0f
-        var maxLife = 0f
-        var size = 0f
+    }
+
+    private companion object {
+        const val SPR = 144       // сторона спрайта, px
+        const val SPR_R = 24f     // радиус фигуры внутри спрайта, px
+        const val HUES = 16
+        const val RINGS = 4
+        const val RING_LIFE = 0.45f
     }
 
     private val dp = resources.displayMetrics.density
     private val ps = ArrayList<P>()
-    private val bursts = ArrayList<P>()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
-    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val dst = RectF()
+    private val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val m = Matrix()
+    private val sprites = HashMap<Long, Bitmap>()
+    private var spriteSig = -1
 
-    // формы единичного размера (радиус 1), масштабируются через canvas.scale
+    private val rainbow = IntArray(HUES) {
+        Color.HSVToColor(floatArrayOf(it * 360f / HUES, 0.55f, 1f)) and 0xFFFFFF
+    }
+
+    // кольца от нажатий
+    private val ringX = FloatArray(RINGS)
+    private val ringY = FloatArray(RINGS)
+    private val ringAge = FloatArray(RINGS) { -1f }
+    private var ringNext = 0
+
+    // формы единичного размера (радиус 1)
     private val star5 = Path()
     private val star4 = Path()
     private val heart = Path()
@@ -138,52 +163,48 @@ class OverlayView(context: Context) : View(context) {
             lastSwitch = time
         }
         if (!c.randomMode) curEffect = c.effect
+        // размытие и свечение запекаются в спрайты — при их смене спрайты строятся заново
+        val sig = c.blur * 1000 + c.glow
+        if (sig != spriteSig) {
+            sprites.clear()
+            spriteSig = sig
+        }
         capsVersion = -1
         postInvalidateOnAnimation()
     }
 
-    /** Эффект касания: брызги частиц из точки экрана (sx, sy) и лёгкий толчок соседним частицам. */
-    fun burst(sx: Float, sy: Float) {
+    /** Нажатие в точке экрана: частицы рядом отталкиваются, по месту нажатия расходится кольцо. */
+    fun push(sx: Float, sy: Float) {
         val c = cfg ?: return
         if (!c.touch) return
         getLocationOnScreen(loc)
         val x = sx - loc[0]
         val y = sy - loc[1]
-        val spec = Effects.list[curEffect]
         val power = c.touchPower / 100f
-        val n = (14 * power).toInt().coerceIn(4, 40)
-        for (i in 0 until n) {
-            val p = newParticle(0f, 0f, true)
-            val ang = Random.nextFloat() * 6.2832f
-            val v = (60f + Random.nextFloat() * 200f) * dp * power
-            p.x = x
-            p.y = y
-            p.vx = cos(ang) * v
-            p.vy = sin(ang) * v - 80f * dp
-            p.maxLife = 0.7f + Random.nextFloat() * 0.6f
-            p.life = p.maxLife
-            p.size = spec.sizeMin + (spec.sizeMax - spec.sizeMin) * Random.nextFloat()
-            bursts.add(p)
-        }
-        while (bursts.size > 120) bursts.removeAt(0)
-        // толчок обычным частицам рядом
-        val reach = 110f * dp
-        for (p in ps) {
+        val reach = 140f * dp * (0.6f + 0.4f * power)
+        val force = 520f * dp * power
+        for (i in 0 until ps.size) {
+            val p = ps[i]
+            if (p.delay > 0f) continue
             val dx = p.x - x
             val dy = p.y - y
-            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-            if (dist < reach && dist > 1f) {
-                val k = (1f - dist / reach) * 45f * dp * power
-                p.x += dx / dist * k
-                p.y += dy / dist * k
+            val dist = sqrt(dx * dx + dy * dy)
+            if (dist < reach) {
+                val k = (1f - dist / reach) * force / max(dist, 1f)
+                p.ix += dx * k
+                p.iy += dy * k
             }
         }
+        ringX[ringNext] = x
+        ringY[ringNext] = y
+        ringAge[ringNext] = 0f
+        ringNext = (ringNext + 1) % RINGS
     }
 
-    private fun newParticle(w: Float, h: Float, anywhere: Boolean): P {
+    private fun newParticle(w: Float, h: Float): P {
         val p = P()
         p.x = Random.nextFloat() * w
-        p.y = if (anywhere) Random.nextFloat() * h else -20f * dp
+        p.y = Random.nextFloat() * h
         p.uSize = Random.nextFloat()
         p.uSpeed = Random.nextFloat()
         p.uPhase = Random.nextFloat()
@@ -194,8 +215,7 @@ class OverlayView(context: Context) : View(context) {
         p.uTw = Random.nextFloat()
         p.colorIdx = Random.nextInt(1000)
         p.shapeIdx = Random.nextInt(1000)
-        val hsv = floatArrayOf(Random.nextFloat() * 360f, 0.55f, 1f)
-        p.rainbow = Color.HSVToColor(hsv) and 0xFFFFFF
+        p.hueIdx = Random.nextInt(HUES)
         p.rot = Random.nextFloat() * 6.2832f
         return p
     }
@@ -252,23 +272,23 @@ class OverlayView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
 
-        // шапки на иконках — только для «снежных» эффектов
-        if (c.caps && spec.snowLike) {
+        // шапки на иконках — только для «снежных» эффектов; пока лаунчер листают, они скрыты
+        if (c.caps && spec.snowLike && !OverlayState.capsHidden) {
             if (capsVersion != OverlayState.version) rebuildCaps(c)
             if (capPaths.isNotEmpty()) {
                 getLocationOnScreen(loc)
                 canvas.save()
                 canvas.translate(-loc[0].toFloat(), -loc[1].toFloat())
-                for (p in capPaths) {
-                    canvas.drawPath(p, capFill)
-                    canvas.drawPath(p, capStroke)
+                for (i in 0 until capPaths.size) {
+                    canvas.drawPath(capPaths[i], capFill)
+                    canvas.drawPath(capPaths[i], capStroke)
                 }
                 canvas.restore()
             }
         }
 
         val target = (c.density * (if (c.battery) 0.6f else 1f)).toInt().coerceAtLeast(1)
-        while (ps.size < target) ps.add(newParticle(w, h, anywhere = true))
+        while (ps.size < target) ps.add(newParticle(w, h))
         while (ps.size > target) ps.removeAt(ps.size - 1)
 
         val sizeF = c.size / 100f
@@ -277,13 +297,14 @@ class OverlayView(context: Context) : View(context) {
         val opac = c.opacity / 100f
         val vari = c.variation / 100f
         val dpt = c.depth / 100f
-        val glow = min(100, c.glow + spec.baseGlow) / 100f
         val layers = c.layers
+        val decay = 1f - min(1f, 3.5f * dt)
 
         val gust = if (c.gusts) 1f + 0.7f * sin(time * 0.45f) * sin(time * 0.17f + 1f) else 1f
         val wind = (c.wind / 100f) * 70f * dp * gust
 
-        for (p in ps) {
+        for (i in 0 until ps.size) {
+            val p = ps[i]
             if (p.delay > 0f) {
                 p.delay -= dt
                 continue
@@ -300,8 +321,10 @@ class OverlayView(context: Context) : View(context) {
 
             p.vy = fall
             p.vx = wind * (0.6f + 0.8f * z) + swayV
-            p.y += p.vy * dt
-            p.x += p.vx * p.dir * dt
+            p.y += (p.vy + p.iy) * dt
+            p.x += (p.vx * p.dir + p.ix) * dt
+            p.ix *= decay
+            p.iy *= decay
             p.rot += (p.uSpin - 0.5f) * 2f * spec.spin * dt
 
             // край экрана: отскок или переход на другую сторону
@@ -322,7 +345,15 @@ class OverlayView(context: Context) : View(context) {
                 p.y = -r * 2f
                 p.x = Random.nextFloat() * w
                 p.dir = 1f
+                p.ix = 0f
+                p.iy = 0f
                 p.delay = Random.nextFloat() * (100 - c.freq) / 100f * 8f
+                continue
+            }
+            if (p.y + r * 2f < 0f && p.iy < 0f) {
+                // отброшена вверх за экран — пусть вернётся сверху
+                p.y = -r * 2f
+                p.iy = 0f
             }
 
             var a = (0.55f + 0.45f * p.uAlpha) * (1f - 0.5f * dpt + 0.5f * dpt * z) * opac
@@ -330,161 +361,176 @@ class OverlayView(context: Context) : View(context) {
                 a *= 0.35f + 0.65f * (0.5f + 0.5f * sin(time * (2f + 3f * p.uTw) + p.uPhase * 6.2832f))
             }
 
+            val img = bitmap
+            if (img != null) {
+                drawImage(canvas, img, p, r, a)
+                continue
+            }
             val rgb = when (c.colorMode) {
                 1 -> c.customRgb
-                2 -> p.rainbow
+                2 -> rainbow[p.hueIdx]
                 else -> spec.palette[p.colorIdx % spec.palette.size]
             }
-
-            val bmp = bitmap
-            if (bmp != null) {
-                drawBitmapParticle(canvas, bmp, p, r, a)
-            } else {
-                drawParticle(canvas, c, spec, p, spec.shapes[p.shapeIdx % spec.shapes.size], r, a, rgb, glow)
-            }
+            drawParticle(canvas, c, spec, p, spec.shapes[p.shapeIdx % spec.shapes.size], r, a, rgb)
         }
 
-        // брызги от касаний
-        if (bursts.isNotEmpty()) {
-            val it = bursts.iterator()
-            while (it.hasNext()) {
-                val p = it.next()
-                p.life -= dt
-                if (p.life <= 0f) {
-                    it.remove()
-                    continue
-                }
-                p.vy += 420f * dp * dt
-                p.vx *= (1f - 1.5f * dt)
-                p.x += p.vx * dt
-                p.y += p.vy * dt
-                p.rot += (p.uSpin - 0.5f) * 6f * dt
-                val r = p.size * dp * sizeF
-                val a = (p.life / p.maxLife).coerceIn(0f, 1f) * opac
-                val rgb = when (c.colorMode) {
-                    1 -> c.customRgb
-                    2 -> p.rainbow
-                    else -> spec.palette[p.colorIdx % spec.palette.size]
-                }
-                val bmp = bitmap
-                if (bmp != null) {
-                    drawBitmapParticle(canvas, bmp, p, r, a)
-                } else {
-                    var shape = spec.shapes[p.shapeIdx % spec.shapes.size]
-                    if (shape == Shape.STREAK) shape = Shape.DOT
-                    drawParticle(canvas, c, spec, p, shape, r, a, rgb, glow)
-                }
-            }
-        }
+        drawRings(canvas, dt)
 
         if (c.battery) postInvalidateDelayed(33) else postInvalidateOnAnimation()
     }
 
-    private fun drawBitmapParticle(cv: Canvas, bmp: Bitmap, p: P, r: Float, a: Float) {
-        val half = r * 3f
-        val ratio = bmp.height / bmp.width.toFloat()
-        dst.set(-half, -half * ratio, half, half * ratio)
-        bmpPaint.alpha = (a.coerceIn(0f, 1f) * 255f).toInt()
-        cv.save()
-        cv.translate(p.x, p.y)
-        cv.rotate(p.rot * 57.29578f)
-        cv.drawBitmap(bmp, null, dst, bmpPaint)
-        cv.restore()
+    private fun drawRings(cv: Canvas, dt: Float) {
+        for (i in 0 until RINGS) {
+            val age = ringAge[i]
+            if (age < 0f) continue
+            val t = age / RING_LIFE
+            if (t >= 1f) {
+                ringAge[i] = -1f
+                continue
+            }
+            ringAge[i] = age + dt
+            stroke.color = argb((1f - t) * 0.45f, 0xCFE8FF)
+            stroke.strokeWidth = 2f * dp
+            cv.drawCircle(ringX[i], ringY[i], (14f + 90f * t) * dp, stroke)
+        }
+    }
+
+    private fun drawImage(cv: Canvas, img: Bitmap, p: P, r: Float, a: Float) {
+        val k = r * 6f / max(img.width, img.height)
+        m.setTranslate(-img.width / 2f, -img.height / 2f)
+        m.postScale(k, k)
+        m.postRotate(p.rot * 57.29578f)
+        m.postTranslate(p.x, p.y)
+        spritePaint.alpha = (a.coerceIn(0f, 1f) * 255f).toInt()
+        cv.drawBitmap(img, m, spritePaint)
     }
 
     private fun drawParticle(
         cv: Canvas, c: EffectConfig, spec: EffectSpec, p: P,
-        shape: Int, r: Float, a: Float, rgb: Int, glow: Float
+        shape: Int, r: Float, a: Float, rgb: Int
     ) {
-        if (glow > 0f) {
-            for (i in 0 until 3) {
-                fill.color = argb(a * glow * (0.10f + 0.08f * i), rgb)
-                cv.drawCircle(p.x, p.y, r * (2.6f - 0.6f * i), fill)
-            }
-        }
-        if (spec.halo) {
-            // лёгкий голубоватый ореол, чтобы белый снег был виден и на белом фоне
-            fill.color = Color.argb((a * 40f).toInt().coerceIn(0, 255), 90, 130, 190)
-            cv.drawCircle(p.x, p.y, r * 1.5f, fill)
-        }
-
-        val layers = if (shape == Shape.SQUARE || c.blur == 0) 1 else 2 + c.blur / 2
-        if (layers == 1) {
-            drawShape(cv, shape, p, r, rgb, a)
-        } else {
-            // размытие: несколько слоёв с растущим радиусом и малой прозрачностью
-            val spread = c.blur * 0.14f
-            val la = min(1f, a * 1.7f / layers)
-            for (i in 0 until layers) {
-                val t = i / (layers - 1f)
-                drawShape(cv, shape, p, r * (1f + spread * (1f - t)), rgb, la)
-            }
-        }
-    }
-
-    private fun drawShape(cv: Canvas, shape: Int, p: P, r: Float, rgb: Int, a: Float) {
-        val col = argb(a, rgb)
         when (shape) {
-            Shape.DOT -> {
-                fill.color = col
-                cv.drawCircle(p.x, p.y, r, fill)
-            }
             Shape.SQUARE -> {
                 val step = 2f * dp
                 val s = max(step, (r * 2f / step).roundToInt() * step)
                 val sx = floor(p.x / step) * step
                 val sy = floor(p.y / step) * step
-                fill.color = col
+                fill.color = argb(a, rgb)
                 cv.drawRect(sx, sy, sx + s, sy + s, fill)
             }
             Shape.STREAK -> {
-                stroke.color = col
+                stroke.color = argb(a, rgb)
                 stroke.strokeWidth = r * 1.6f
                 val len = 0.04f
-                cv.drawLine(p.x, p.y, p.x - p.vx * p.dir * len, p.y - p.vy * len, stroke)
+                cv.drawLine(p.x, p.y, p.x - (p.vx * p.dir + p.ix) * len, p.y - (p.vy + p.iy) * len, stroke)
             }
             else -> {
+                val glowTotal = min(100, c.glow + spec.baseGlow)
+                if (shape == Shape.DOT && c.blur == 0 && glowTotal == 0 && !spec.halo) {
+                    fill.color = argb(a, rgb)
+                    cv.drawCircle(p.x, p.y, r, fill)
+                    return
+                }
+                val bmp = sprite(c, spec, shape, rgb)
                 val flip = if (shape == Shape.PETAL || shape == Shape.LEAF) {
                     0.35f + 0.65f * abs(cos(time * 1.3f + p.uPhase * 6.2832f))
                 } else {
                     1f
                 }
-                cv.save()
-                cv.translate(p.x, p.y)
-                cv.rotate(p.rot * 57.29578f)
-                cv.scale(r, r * flip)
-                when (shape) {
-                    Shape.CRYSTAL -> {
-                        stroke.color = col
-                        stroke.strokeWidth = 0.2f
-                        cv.drawLines(crystalPts, stroke)
-                    }
-                    Shape.STAR5 -> {
-                        fill.color = col
-                        cv.drawPath(star5, fill)
-                    }
-                    Shape.STAR4 -> {
-                        fill.color = col
-                        cv.drawPath(star4, fill)
-                    }
-                    Shape.HEART -> {
-                        fill.color = col
-                        cv.drawPath(heart, fill)
-                    }
-                    Shape.PETAL -> {
-                        fill.color = col
-                        cv.drawPath(petal, fill)
-                    }
-                    Shape.LEAF -> {
-                        fill.color = col
-                        cv.drawPath(leaf, fill)
-                        stroke.color = argb(a * 0.4f, 0x3A2412)
-                        stroke.strokeWidth = 0.07f
-                        cv.drawLine(0f, -0.8f, 0f, 1.15f, stroke)
-                    }
-                }
-                cv.restore()
+                val sc = r / SPR_R
+                m.setTranslate(-SPR / 2f, -SPR / 2f)
+                m.postScale(sc, sc * flip)
+                m.postRotate(p.rot * 57.29578f)
+                m.postTranslate(p.x, p.y)
+                spritePaint.alpha = (a.coerceIn(0f, 1f) * 255f).toInt()
+                cv.drawBitmap(bmp, m, spritePaint)
             }
         }
+    }
+
+    // ---------- спрайты ----------
+
+    private fun sprite(c: EffectConfig, spec: EffectSpec, shape: Int, rgb: Int): Bitmap {
+        val key = (curEffect.toLong() shl 40) or (shape.toLong() shl 32) or (rgb.toLong() and 0xFFFFFF)
+        val cached = sprites[key]
+        if (cached != null) return cached
+        if (sprites.size > 160) sprites.clear()
+        val bmp = bake(c, spec, shape, rgb)
+        sprites[key] = bmp
+        return bmp
+    }
+
+    /** Рисует одну частицу (с ореолом, свечением и размытием) в спрайт. */
+    private fun bake(c: EffectConfig, spec: EffectSpec, shape: Int, rgb: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(SPR, SPR, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val cx = SPR / 2f
+        val glow = min(100, c.glow + spec.baseGlow) / 100f
+        if (glow > 0f) {
+            for (i in 0 until 3) {
+                fill.color = argb(glow * (0.10f + 0.08f * i), rgb)
+                cv.drawCircle(cx, cx, SPR_R * (2.6f - 0.6f * i), fill)
+            }
+        }
+        if (spec.halo) {
+            // лёгкий голубоватый ореол, чтобы белый снег был виден и на белом фоне
+            fill.color = Color.argb(40, 90, 130, 190)
+            cv.drawCircle(cx, cx, SPR_R * 1.5f, fill)
+        }
+        val layers = if (c.blur == 0) 1 else 2 + c.blur / 2
+        if (layers == 1) {
+            shapeAt(cv, shape, cx, SPR_R, rgb, 1f)
+        } else {
+            // размытие: несколько слоёв с растущим радиусом и малой прозрачностью
+            val spread = c.blur * 0.14f
+            val la = min(1f, 1.7f / layers)
+            for (i in 0 until layers) {
+                val t = i / (layers - 1f)
+                shapeAt(cv, shape, cx, SPR_R * (1f + spread * (1f - t)), rgb, la)
+            }
+        }
+        return bmp
+    }
+
+    private fun shapeAt(cv: Canvas, shape: Int, cx: Float, r: Float, rgb: Int, a: Float) {
+        val col = argb(a, rgb)
+        cv.save()
+        cv.translate(cx, cx)
+        cv.scale(r, r)
+        when (shape) {
+            Shape.DOT -> {
+                fill.color = col
+                cv.drawCircle(0f, 0f, 1f, fill)
+            }
+            Shape.CRYSTAL -> {
+                stroke.color = col
+                stroke.strokeWidth = 0.2f
+                cv.drawLines(crystalPts, stroke)
+            }
+            Shape.STAR5 -> {
+                fill.color = col
+                cv.drawPath(star5, fill)
+            }
+            Shape.STAR4 -> {
+                fill.color = col
+                cv.drawPath(star4, fill)
+            }
+            Shape.HEART -> {
+                fill.color = col
+                cv.drawPath(heart, fill)
+            }
+            Shape.PETAL -> {
+                fill.color = col
+                cv.drawPath(petal, fill)
+            }
+            Shape.LEAF -> {
+                fill.color = col
+                cv.drawPath(leaf, fill)
+                stroke.color = argb(a * 0.4f, 0x3A2412)
+                stroke.strokeWidth = 0.07f
+                cv.drawLine(0f, -0.8f, 0f, 1.15f, stroke)
+            }
+        }
+        cv.restore()
     }
 }

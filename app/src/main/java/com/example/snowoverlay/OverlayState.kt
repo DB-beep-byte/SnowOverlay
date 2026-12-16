@@ -20,6 +20,10 @@ object OverlayState {
     @Volatile
     var sensitiveActive = false
 
+    /** Лаунчер сейчас листают — шапки на иконках скрыты, чтобы не «ехали» за пальцем с опозданием. */
+    @Volatile
+    var capsHidden = false
+
     /** Пауза из уведомления. */
     @Volatile
     var manualPause = false

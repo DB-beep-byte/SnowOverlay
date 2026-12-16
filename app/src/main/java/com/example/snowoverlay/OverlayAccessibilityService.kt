@@ -45,6 +45,16 @@ class OverlayAccessibilityService : AccessibilityService() {
         doScan()
     }
 
+    // листание закончилось: пересчитываем положение иконок и возвращаем шапки на место
+    private val settle = Runnable {
+        doScan()
+        OverlayState.capsHidden = false
+        if (!pending) {
+            pending = true
+            handler.postDelayed(scan, 300) // повторная проверка, когда лаунчер доанимировался
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -78,6 +88,15 @@ class OverlayAccessibilityService : AccessibilityService() {
             }
             return
         }
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            // пока листают, шапки прячем: положение иконок меняется быстрее, чем мы его читаем
+            if (OverlayState.caps.isNotEmpty() || OverlayState.capsHidden) {
+                OverlayState.capsHidden = true
+                handler.removeCallbacks(settle)
+                handler.postDelayed(settle, 160)
+            }
+            return
+        }
         if (pending) return
         val capsOn = getSharedPreferences(Keys.PREFS, MODE_PRIVATE).getBoolean(Keys.CAPS, true)
         // без шапок интересует только смена окна
@@ -90,6 +109,8 @@ class OverlayAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         handler.removeCallbacks(scan)
+        handler.removeCallbacks(settle)
+        OverlayState.capsHidden = false
         instance = null
         OverlayState.connected = false
         OverlayState.sensitiveActive = false
