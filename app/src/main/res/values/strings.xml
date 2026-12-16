@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Снегопад</string>
-    <string name="channel_name">Снег на экране</string>
-    <string name="notif_title">Снег идёт ❄</string>
+    <string name="app_name">Effect Overlays</string>
+    <string name="channel_name">Эффекты на экране</string>
+    <string name="notif_title">Effect Overlays ✨</string>
     <string name="notif_text">Нажми, чтобы открыть настройки</string>
+    <string name="notif_text_paused">На паузе</string>
+    <string name="notif_pause">Пауза</string>
+    <string name="notif_resume">Продолжить</string>
     <string name="notif_stop">Выключить</string>
-    <string name="a11y_desc">Определяет, где на рабочем столе лежат иконки приложений, чтобы нарисовать на них шапки снега. Ничего не нажимает и не сохраняет.</string>
+    <string name="a11y_desc">Рисует эффекты в доверенном слое (кнопки в окнах Google и системных диалогах остаются нажимаемыми), замечает такие окна и определяет, где на рабочем столе лежат иконки приложений, чтобы нарисовать на них шапки снега. Ничего не нажимает и не сохраняет.</string>
 </resources>
