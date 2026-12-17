@@ -20,6 +20,14 @@ object OverlayState {
     @Volatile
     var sensitiveActive = false
 
+    /** Текущая громкость звука 0..1 (пишет SoundMonitor). */
+    @Volatile
+    var soundLevel = 0f
+
+    /** Что слушаем: null — сейчас не слушаем, "" — не получилось, иначе описание источника. */
+    @Volatile
+    var soundStatus: String? = null
+
     /** Приложение на экране сейчас (по данным службы спец. возможностей), null — неизвестно. */
     @Volatile
     var currentPkg: String? = null

@@ -144,6 +144,8 @@ class OverlayView(context: Context) : View(context) {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     }
     private var curEffect = 0
+    private var snd = 0f      // сглаженная громкость 0..1
+    private var beatCd = 0f
     private var drawEffect = 0 // эффект, который рисуется сейчас (с учётом правила для приложения)
     private var override = -1
     private var lastCfgEffect = -1
@@ -368,6 +370,25 @@ class OverlayView(context: Context) : View(context) {
         val gust = if (c.gusts) 1f + 0.7f * sin(time * 0.45f) * sin(time * 0.17f + 1f) else 1f
         val wind = (c.wind / 100f) * 70f * dp * gust
 
+        // реакция на звук: громкость ускоряет частицы, увеличивает и подсвечивает их; сильный удар — подпрыгивание
+        var boost = 0f
+        var kick = false
+        if (c.sound) {
+            val x = (OverlayState.soundLevel * 4f * (c.soundPower / 100f)).coerceIn(0f, 1f)
+            val rise = x - snd
+            snd += rise * min(1f, (if (rise > 0f) 14f else 3.5f) * dt)
+            beatCd -= dt
+            if (rise > 0.22f && beatCd <= 0f) {
+                beatCd = 0.22f
+                kick = true
+            }
+            boost = snd
+        } else {
+            snd = 0f
+        }
+        val sizePulse = 1f + boost * 0.5f
+        val kickV = (120f * dp) * (c.soundPower / 100f).coerceAtMost(1.5f)
+
         // наклон: боковой снос и замедление, когда телефон лежит плашмя
         val tiltOn = c.tilt && tiltRegistered
         val tiltWind = if (tiltOn) tiltX.coerceIn(-1f, 1f) * 160f * dp * (c.tiltPower / 100f) else 0f
@@ -380,8 +401,9 @@ class OverlayView(context: Context) : View(context) {
                 continue
             }
             val z = if (layers <= 1) 0.5f else min((p.uZ * layers).toInt(), layers - 1) / (layers - 1f)
+            if (kick) p.iy -= kickV * (0.6f + z)
             val sizeDp = spec.sizeMin + (spec.sizeMax - spec.sizeMin) * (0.5f + (p.uSize - 0.5f) * vari)
-            val r = sizeDp * dp * sizeF * (1f - 0.55f * dpt + 1.3f * dpt * z)
+            val r = sizeDp * dp * sizeF * sizePulse * (1f - 0.55f * dpt + 1.3f * dpt * z)
 
             val fall = (25f + sizeDp * 15f) * dp * spec.speed *
                 (1f + (p.uSpeed - 0.5f) * 0.8f * vari) *
@@ -389,7 +411,7 @@ class OverlayView(context: Context) : View(context) {
             val swayV = sin(time * 0.9f + p.uPhase * 6.2832f) *
                 (10f + 20f * (0.5f + (p.uAmp - 0.5f) * vari)) * dp * spec.sway * swayF
 
-            p.vy = fall * fallF
+            p.vy = fall * fallF * (1f + boost * 1.8f)
             p.vx = (wind + tiltWind) * (0.6f + 0.8f * z) + swayV
             p.y += (p.vy + p.iy) * dt
             p.x += (p.vx * p.dir + p.ix) * dt
@@ -430,6 +452,8 @@ class OverlayView(context: Context) : View(context) {
             if (spec.twinkle) {
                 a *= 0.35f + 0.65f * (0.5f + 0.5f * sin(time * (2f + 3f * p.uTw) + p.uPhase * 6.2832f))
             }
+
+            if (boost > 0f) a = min(1f, a * (1f + boost * 0.6f))
 
             val imgs = images
             if (imgs.isNotEmpty()) {

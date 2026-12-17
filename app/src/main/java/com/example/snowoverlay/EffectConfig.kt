@@ -45,6 +45,10 @@ object Keys {
     const val TOUCH = "touch"
     const val TOUCH_POWER = "touchpower"
     const val TILT = "tilt"
+    const val SOUND = "sound"
+    const val SOUND_POWER = "soundpower"
+    const val SOUND_SRC = "soundsrc"
+    const val SOUND_NONCE = "soundnonce" // меняется, чтобы сервис заново попробовал слушать звук
     const val TILT_POWER = "tiltpower"
 }
 
@@ -73,6 +77,7 @@ object Defaults {
     const val SCHED_END = 8 * 60
     const val TOUCH_POWER = 100
     const val TILT_POWER = 100
+    const val SOUND_POWER = 100
 }
 
 /** Снимок всех настроек. Создаётся заново при каждом изменении. */
@@ -120,6 +125,9 @@ class EffectConfig(p: SharedPreferences) {
     val touch = p.getBoolean(Keys.TOUCH, true)
     val touchPower = p.getInt(Keys.TOUCH_POWER, Defaults.TOUCH_POWER)
     val appOnly = p.getBoolean(Keys.APP_ONLY, false)
+    val sound = p.getBoolean(Keys.SOUND, false)
+    val soundPower = p.getInt(Keys.SOUND_POWER, Defaults.SOUND_POWER)
+    val soundSrc = p.getInt(Keys.SOUND_SRC, 0)
     val tilt = p.getBoolean(Keys.TILT, true)
     val tiltPower = p.getInt(Keys.TILT_POWER, Defaults.TILT_POWER)
 

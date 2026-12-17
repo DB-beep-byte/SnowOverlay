@@ -35,6 +35,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQ_IMG = 101
+        const val REQ_AUDIO = 102
         val BG = Color.parseColor("#0B1424")
         val CARD = Color.parseColor("#14233B")
         val ACCENT = Color.parseColor("#4FB3FF")
@@ -55,6 +56,9 @@ class MainActivity : Activity() {
     private lateinit var customSwitch: Switch
     private lateinit var particleInfo: TextView
     private lateinit var thumbs: LinearLayout
+    private lateinit var soundSwitch: Switch
+    private lateinit var soundInfo: TextView
+    private val srcBtns = ArrayList<TextView>()
     private lateinit var appsHolder: LinearLayout
     private val appSubs = HashMap<String, TextView>()
     private val appsPrefs by lazy { getSharedPreferences(Keys.APPS_PREFS, MODE_PRIVATE) }
@@ -137,6 +141,7 @@ class MainActivity : Activity() {
 
         buildHomeTab(tabs[0])
         buildEffectsTab(tabs[1])
+        buildSoundCard(tabs[1])
         buildLookTab(tabs[2])
         buildAppsTab(tabs[3])
         buildSystemTab(tabs[4])
@@ -474,6 +479,80 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- реакция на звук ----------
+
+    private fun buildSoundCard(tab: LinearLayout) {
+        val c = card(tab, "Реакция на звук")
+        soundSwitch = switchRow(c, "Эффект реагирует на звук", Keys.SOUND, false) { on ->
+            if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
+            }
+            handler.postDelayed({ refresh() }, 700)
+        }
+        val names = listOf("Звук телефона", "Микрофон")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (i in names.indices) {
+            val b = TextView(this).apply {
+                text = names[i]
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(10))
+                setOnClickListener {
+                    prefs.edit().putInt(Keys.SOUND_SRC, i).apply()
+                    refreshSoundSrc()
+                    handler.postDelayed({ refresh() }, 700)
+                }
+            }
+            srcBtns.add(b)
+            row.addView(
+                b,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (i > 0) leftMargin = dp(6)
+                }
+            )
+        }
+        c.addView(row, lp(6))
+        slider(c, "Чувствительность", Keys.SOUND_POWER, 20, 300, Defaults.SOUND_POWER, " %")
+        soundInfo = TextView(this).apply {
+            textSize = 13f
+            setTextColor(DIM)
+            setPadding(0, dp(10), 0, 0)
+        }
+        c.addView(soundInfo)
+        note(
+            c, "Чем громче звук, тем быстрее и крупнее частицы, а резкий удар подбрасывает их. " +
+                "«Звук телефона» слушает всё, что играет в системе (музыка, видео, уведомления), но Android " +
+                "разрешает это не на всех телефонах — тогда приложение само перейдёт на микрофон. " +
+                "Если реакции нет, выбери «Микрофон»: он слышит звук из динамика. Нужно разрешение на запись звука; " +
+                "сам звук нигде не сохраняется — считается только громкость."
+        )
+        refreshSoundSrc()
+    }
+
+    private fun refreshSoundSrc() {
+        val cur = prefs.getInt(Keys.SOUND_SRC, 0)
+        for (i in srcBtns.indices) {
+            srcBtns[i].background = round(if (i == cur) ACCENT_DARK else TAB_OFF, 12)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_AUDIO) {
+            val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (ok) {
+                prefs.edit().putLong(Keys.SOUND_NONCE, System.currentTimeMillis()).apply()
+            } else {
+                soundSwitch.isChecked = false
+                toast("Без разрешения на запись звука реакция не работает")
+            }
+            handler.postDelayed({ refresh() }, 700)
+        }
+    }
+
     // ---------- вкладка «Вид» ----------
 
     private fun buildLookTab(tab: LinearLayout) {
@@ -770,6 +849,16 @@ class MainActivity : Activity() {
             "Выключены. Включи, чтобы кнопки в окнах Google работали, а на ярлыках лежали шапки снега."
         }
         a11yBtn.visibility = if (connected) View.GONE else View.VISIBLE
+
+        soundInfo.text = when {
+            !prefs.getBoolean(Keys.SOUND, false) -> ""
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                "Нет разрешения на запись звука"
+            !OverlayService.running -> "Заработает, когда включишь эффекты"
+            OverlayState.soundStatus == null -> "Сейчас не слушаю (эффекты скрыты)"
+            OverlayState.soundStatus == "" -> "Не удалось начать слушать звук"
+            else -> "Слушаю: ${OverlayState.soundStatus}"
+        }
     }
 
     override fun onResume() {

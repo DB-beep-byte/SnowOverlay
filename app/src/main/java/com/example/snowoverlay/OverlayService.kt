@@ -1,5 +1,6 @@
 package com.example.snowoverlay
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -56,6 +58,10 @@ class OverlayService : Service() {
     private var cfg: EffectConfig? = null
     private var bmps: List<Bitmap> = emptyList()
     private var bmpStamp = -1L
+    private var monitor: SoundMonitor? = null
+    private var monitorKey = -1
+    private var monitorOk = false
+    private var fgMic = false // сервис сейчас объявлен как «использует микрофон»
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         handler.post { reloadConfig() }
@@ -112,7 +118,39 @@ class OverlayService : Service() {
             bmps = emptyList()
         }
         view?.configure(c, bmps)
+        // для записи звука сервису нужен тип «микрофон» — переобъявляем его при включении/выключении функции
+        val wantMic = c.sound && hasAudioPermission()
+        if (wantMic != fgMic) startInForeground()
         evaluate()
+        syncSound(true)
+    }
+
+    private fun hasAudioPermission() =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Слушаем звук, только пока эффекты на экране и функция включена. */
+    private fun syncSound(retry: Boolean) {
+        val c = cfg
+        val want = running && c != null && c.sound && view != null
+        if (!want || c == null) {
+            if (monitor != null) {
+                monitor?.stop()
+                monitor = null
+                monitorKey = -1
+                monitorOk = false
+            }
+            OverlayState.soundStatus = null
+            return
+        }
+        if (monitor == null || monitorKey != c.soundSrc || (retry && !monitorOk)) {
+            monitor?.stop()
+            val m = SoundMonitor(this)
+            val what = m.start(c.soundSrc)
+            monitor = m
+            monitorKey = c.soundSrc
+            monitorOk = what != null
+            OverlayState.soundStatus = what ?: ""
+        }
     }
 
     /** Решает, нужно ли сейчас показывать оверлей, и добавляет/убирает окно. */
@@ -136,6 +174,7 @@ class OverlayService : Service() {
             if (!attach() && !canHost()) stopSelf()
         }
         view?.setOverride(if (rule in 0 until Effects.list.size) rule else -1)
+        syncSound(false)
     }
 
     /** Нажатие в точке (x, y): частицы рядом отталкиваются. */
@@ -244,16 +283,30 @@ class OverlayService : Service() {
             .setOngoing(true)
             .build()
 
+        val micOk = prefs.getBoolean(Keys.SOUND, false) && hasAudioPermission()
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            if (micOk) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            try {
+                startForeground(NOTIF_ID, notification, type)
+                fgMic = micOk
+            } catch (e: Exception) {
+                // микрофонный тип не разрешён (например, запуск из фона) — остаёмся без него
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                fgMic = false
+            }
         } else {
             startForeground(NOTIF_ID, notification)
+            fgMic = micOk
         }
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        monitor?.stop()
+        monitor = null
+        OverlayState.soundStatus = null
         detach()
         running = false
         instance = null

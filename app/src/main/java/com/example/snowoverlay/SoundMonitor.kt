@@ -1,0 +1,149 @@
+package com.example.snowoverlay
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * Слушает громкость звука и кладёт её в OverlayState.soundLevel (0..1).
+ * Источник 0 — всё, что играет в телефоне (через Visualizer на общем выходе), источник 1 — микрофон.
+ * Звук нигде не сохраняется и не отправляется: считается только громкость.
+ */
+class SoundMonitor(private val ctx: Context) {
+
+    private var visualizer: Visualizer? = null
+    private var record: AudioRecord? = null
+    private var thread: Thread? = null
+
+    @Volatile
+    private var running = false
+
+    /** Возвращает, что слушаем («звук телефона» / «микрофон…»), или null, если не получилось. */
+    fun start(source: Int): String? {
+        stop()
+        if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        if (source == 0 && startVisualizer()) return "звук телефона"
+        if (startMic()) return if (source == 0) "микрофон (звук телефона недоступен)" else "микрофон"
+        return null
+    }
+
+    private fun startVisualizer(): Boolean {
+        var v: Visualizer? = null
+        try {
+            v = Visualizer(0) // 0 — общий выход: музыка, видео, уведомления
+            val range = Visualizer.getCaptureSizeRange()
+            v.captureSize = 512.coerceIn(range[0], range[1])
+            v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(vis: Visualizer?, waveform: ByteArray?, rate: Int) {
+                    if (waveform == null || waveform.isEmpty()) return
+                    var sum = 0.0
+                    for (b in waveform) {
+                        val s = (b.toInt() and 0xFF) - 128
+                        sum += s * s
+                    }
+                    OverlayState.soundLevel = (sqrt(sum / waveform.size) / 128.0).toFloat()
+                }
+
+                override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {}
+            }, Visualizer.getMaxCaptureRate() / 2, true, false)
+            v.enabled = true
+            visualizer = v
+            return true
+        } catch (e: Throwable) {
+            try {
+                v?.release()
+            } catch (_: Throwable) {
+            }
+            return false
+        }
+    }
+
+    private fun startMic(): Boolean {
+        var rec: AudioRecord? = null
+        try {
+            val rate = 16000
+            val min = AudioRecord.getMinBufferSize(
+                rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (min <= 0) return false
+            rec = AudioRecord(
+                MediaRecorder.AudioSource.MIC, rate,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(min, 2048) * 2
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                return false
+            }
+            rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                rec.release()
+                return false
+            }
+            record = rec
+            running = true
+            val r = rec
+            thread = Thread {
+                val buf = ShortArray(1024)
+                while (running) {
+                    val n = r.read(buf, 0, buf.size)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    var sum = 0.0
+                    for (i in 0 until n) {
+                        val s = buf[i] / 32768.0
+                        sum += s * s
+                    }
+                    OverlayState.soundLevel = sqrt(sum / n).toFloat()
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            return true
+        } catch (e: Throwable) {
+            try {
+                rec?.release()
+            } catch (_: Throwable) {
+            }
+            record = null
+            running = false
+            return false
+        }
+    }
+
+    fun stop() {
+        running = false
+        try {
+            visualizer?.enabled = false
+            visualizer?.release()
+        } catch (_: Throwable) {
+        }
+        visualizer = null
+        val rec = record
+        record = null
+        if (rec != null) {
+            try {
+                rec.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                thread?.join(500)
+            } catch (_: Throwable) {
+            }
+            try {
+                rec.release()
+            } catch (_: Throwable) {
+            }
+        }
+        thread = null
+        OverlayState.soundLevel = 0f
+    }
+}
