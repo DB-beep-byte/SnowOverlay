@@ -48,6 +48,11 @@ object Keys {
     const val SOUND = "sound"
     const val SOUND_POWER = "soundpower"
     const val SOUND_SRC = "soundsrc"
+    const val SOUND_MODE = "soundmode"
+    const val FREEZE_MS = "freezems"
+    const val TWINKLE = "twinkle"
+    const val TWINKLE_SPEED = "twinklespeed"
+    const val TWINKLE_ALL = "twinkleall"
     const val SOUND_NONCE = "soundnonce" // меняется, чтобы сервис заново попробовал слушать звук
     const val TILT_POWER = "tiltpower"
 }
@@ -78,6 +83,10 @@ object Defaults {
     const val TOUCH_POWER = 100
     const val TILT_POWER = 100
     const val SOUND_POWER = 100
+    const val SOUND_MODE = 1
+    const val FREEZE_MS = 180
+    const val TWINKLE = 60
+    const val TWINKLE_SPEED = 100
 }
 
 /** Снимок всех настроек. Создаётся заново при каждом изменении. */
@@ -128,6 +137,11 @@ class EffectConfig(p: SharedPreferences) {
     val sound = p.getBoolean(Keys.SOUND, false)
     val soundPower = p.getInt(Keys.SOUND_POWER, Defaults.SOUND_POWER)
     val soundSrc = p.getInt(Keys.SOUND_SRC, 0)
+    val soundMode = p.getInt(Keys.SOUND_MODE, Defaults.SOUND_MODE).coerceIn(0, 5)
+    val freezeMs = p.getInt(Keys.FREEZE_MS, Defaults.FREEZE_MS).coerceIn(30, 1000)
+    val twinkle = p.getInt(Keys.TWINKLE, Defaults.TWINKLE).coerceIn(0, 100)
+    val twinkleSpeed = p.getInt(Keys.TWINKLE_SPEED, Defaults.TWINKLE_SPEED).coerceIn(10, 400)
+    val twinkleAll = p.getBoolean(Keys.TWINKLE_ALL, false)
     val tilt = p.getBoolean(Keys.TILT, true)
     val tiltPower = p.getInt(Keys.TILT_POWER, Defaults.TILT_POWER)
 

@@ -146,6 +146,12 @@ class OverlayView(context: Context) : View(context) {
     private var curEffect = 0
     private var snd = 0f      // сглаженная громкость 0..1
     private var beatCd = 0f
+    private var avgB = 0f     // средний уровень баса — бит это всплеск над ним
+    private var holdT = 0f    // сколько ещё частицы стоят после бита
+    private var surge = 0f    // рывок после остановки
+    private var surgeArm = false
+    private var tsNow = 1f    // текущий множитель времени движения
+    private var flash = 0f    // вспышка яркости на бит
     private var drawEffect = 0 // эффект, который рисуется сейчас (с учётом правила для приложения)
     private var override = -1
     private var lastCfgEffect = -1
@@ -370,24 +376,74 @@ class OverlayView(context: Context) : View(context) {
         val gust = if (c.gusts) 1f + 0.7f * sin(time * 0.45f) * sin(time * 0.17f + 1f) else 1f
         val wind = (c.wind / 100f) * 70f * dp * gust
 
-        // реакция на звук: громкость ускоряет частицы, увеличивает и подсвечивает их; сильный удар — подпрыгивание
+        // реакция на звук. Бит — всплеск баса над его средним уровнем.
         var boost = 0f
         var kick = false
+        var ts = 1f
         if (c.sound) {
-            val x = (OverlayState.soundLevel * 4f * (c.soundPower / 100f)).coerceIn(0f, 1f)
-            val rise = x - snd
-            snd += rise * min(1f, (if (rise > 0f) 14f else 3.5f) * dt)
+            val pw = c.soundPower / 100f
+            val lvl = (OverlayState.soundLevel * 4f * pw).coerceIn(0f, 1f)
+            snd += (lvl - snd) * min(1f, (if (lvl > snd) 14f else 3.5f) * dt)
+            val xb = (OverlayState.soundBass * 8f * pw).coerceIn(0f, 1.5f)
+            avgB += (xb - avgB) * min(1f, (if (xb > avgB) 4f else 1.2f) * dt)
             beatCd -= dt
-            if (rise > 0.22f && beatCd <= 0f) {
+            flash = max(0f, flash - 5f * dt)
+            if (beatCd <= 0f && xb > 0.12f && xb > avgB * 1.4f + 0.05f) {
                 beatCd = 0.22f
-                kick = true
+                flash = 1f
+                when (c.soundMode) {
+                    0, 4 -> kick = true
+                    1 -> holdT = c.freezeMs / 1000f
+                    2 -> {
+                        holdT = c.freezeMs / 1000f
+                        surgeArm = true
+                    }
+                }
             }
-            boost = snd
+            when (c.soundMode) {
+                0, 4 -> boost = snd
+                1, 2 -> {
+                    if (holdT > 0f) {
+                        holdT -= dt
+                        if (holdT <= 0f && surgeArm) {
+                            surge = 1f
+                            surgeArm = false
+                        }
+                        tsNow = 0.02f // замерли
+                    } else {
+                        surge = max(0f, surge - 2.5f * dt)
+                        val target = 1f + surge * 2.2f
+                        tsNow += (target - tsNow) * min(1f, 12f * dt) // плавно продолжаем
+                    }
+                    ts = tsNow
+                }
+                3 -> {
+                    tsNow = (0.03f + snd * 1.6f).coerceAtMost(1.8f) // тишина — стоп, громко — летят
+                    ts = tsNow
+                }
+            }
         } else {
             snd = 0f
+            flash = 0f
+            holdT = 0f
+            surge = 0f
+            surgeArm = false
+            tsNow = 1f
+            avgB = 0f
         }
+        val mdt = dt * ts // время движения частиц (замедляется/останавливается под звук)
         val sizePulse = 1f + boost * 0.5f
         val kickV = (120f * dp) * (c.soundPower / 100f).coerceAtMost(1.5f)
+        val flashA = if (c.sound && (c.soundMode == 1 || c.soundMode == 2 || c.soundMode == 5)) flash else 0f
+
+        // мерцание: резкие вспышки со своей фазой у каждой частицы
+        val soundTw = c.sound && c.soundMode == 5
+        val twAmt = when {
+            soundTw -> (0.3f + 0.7f * snd).coerceAtMost(1f)
+            spec.twinkle || c.twinkleAll -> c.twinkle / 100f
+            else -> 0f
+        }
+        val twSpd = (c.twinkleSpeed / 100f) * (if (soundTw) 1f + snd * 1.5f else 1f)
 
         // наклон: боковой снос и замедление, когда телефон лежит плашмя
         val tiltOn = c.tilt && tiltRegistered
@@ -402,8 +458,14 @@ class OverlayView(context: Context) : View(context) {
             }
             val z = if (layers <= 1) 0.5f else min((p.uZ * layers).toInt(), layers - 1) / (layers - 1f)
             if (kick) p.iy -= kickV * (0.6f + z)
+            var tw = 1f
+            if (twAmt > 0f) {
+                val sn = 0.5f + 0.5f * sin(time * twSpd * (2f + 3f * p.uTw) + p.uPhase * 6.2832f)
+                tw = sn * sn * (3f - 2f * sn) // контрастнее синуса: короткая вспышка и затухание
+            }
             val sizeDp = spec.sizeMin + (spec.sizeMax - spec.sizeMin) * (0.5f + (p.uSize - 0.5f) * vari)
-            val r = sizeDp * dp * sizeF * sizePulse * (1f - 0.55f * dpt + 1.3f * dpt * z)
+            val r = sizeDp * dp * sizeF * sizePulse * (1f + 0.3f * twAmt * (tw - 0.5f)) *
+                (1f - 0.55f * dpt + 1.3f * dpt * z)
 
             val fall = (25f + sizeDp * 15f) * dp * spec.speed *
                 (1f + (p.uSpeed - 0.5f) * 0.8f * vari) *
@@ -413,11 +475,11 @@ class OverlayView(context: Context) : View(context) {
 
             p.vy = fall * fallF * (1f + boost * 1.8f)
             p.vx = (wind + tiltWind) * (0.6f + 0.8f * z) + swayV
-            p.y += (p.vy + p.iy) * dt
-            p.x += (p.vx * p.dir + p.ix) * dt
+            p.y += (p.vy + p.iy) * mdt
+            p.x += (p.vx * p.dir + p.ix) * mdt
             p.ix *= decay
             p.iy *= decay
-            p.rot += (p.uSpin - 0.5f) * 2f * spec.spin * dt
+            p.rot += (p.uSpin - 0.5f) * 2f * spec.spin * mdt
 
             // край экрана: отскок или переход на другую сторону
             if (c.bounce) {
@@ -449,9 +511,8 @@ class OverlayView(context: Context) : View(context) {
             }
 
             var a = (0.55f + 0.45f * p.uAlpha) * (1f - 0.5f * dpt + 0.5f * dpt * z) * opac
-            if (spec.twinkle) {
-                a *= 0.35f + 0.65f * (0.5f + 0.5f * sin(time * (2f + 3f * p.uTw) + p.uPhase * 6.2832f))
-            }
+            if (twAmt > 0f) a *= (1f - twAmt) + twAmt * (0.1f + 0.9f * tw)
+            if (flashA > 0f) a = min(1f, a * (1f + flashA * 0.8f))
 
             if (boost > 0f) a = min(1f, a * (1f + boost * 0.6f))
 

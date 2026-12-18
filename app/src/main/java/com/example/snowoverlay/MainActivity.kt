@@ -59,6 +59,7 @@ class MainActivity : Activity() {
     private lateinit var soundSwitch: Switch
     private lateinit var soundInfo: TextView
     private val srcBtns = ArrayList<TextView>()
+    private val modeRows = ArrayList<TextView>()
     private lateinit var appsHolder: LinearLayout
     private val appSubs = HashMap<String, TextView>()
     private val appsPrefs by lazy { getSharedPreferences(Keys.APPS_PREFS, MODE_PRIVATE) }
@@ -513,6 +514,33 @@ class MainActivity : Activity() {
             )
         }
         c.addView(row, lp(6))
+        val modes = listOf(
+            "Стоп на бит — замирают на удар и плавно продолжают",
+            "Стоп и рывок — замирают на удар, потом рывок вперёд",
+            "Только пока играет — тишина останавливает частицы",
+            "Подпрыгивание — удар подбрасывает частицы",
+            "Мерцание в такт — частицы мерцают под музыку",
+            "Пульс — громче: быстрее, крупнее, ярче"
+        )
+        // порядок на экране: 1, 2, 3, 4, 5, 0 (сохраняемые номера режимов не меняются)
+        val order = listOf(1, 2, 3, 4, 5, 0)
+        for (k in order.indices) {
+            val mode = order[k]
+            val t = TextView(this).apply {
+                text = modes[k]
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener {
+                    prefs.edit().putInt(Keys.SOUND_MODE, mode).apply()
+                    refreshSoundMode()
+                }
+            }
+            t.tag = mode
+            modeRows.add(t)
+            c.addView(t, lp(6))
+        }
+        slider(c, "Длина остановки (режимы со стопом)", Keys.FREEZE_MS, 50, 500, Defaults.FREEZE_MS, " мс")
         slider(c, "Чувствительность", Keys.SOUND_POWER, 20, 300, Defaults.SOUND_POWER, " %")
         soundInfo = TextView(this).apply {
             textSize = 13f
@@ -521,13 +549,21 @@ class MainActivity : Activity() {
         }
         c.addView(soundInfo)
         note(
-            c, "Чем громче звук, тем быстрее и крупнее частицы, а резкий удар подбрасывает их. " +
+            c, "Выбери режим: бит ловится по басу, так что стопы идут ровно под барабан. " +
                 "«Звук телефона» слушает всё, что играет в системе (музыка, видео, уведомления), но Android " +
                 "разрешает это не на всех телефонах — тогда приложение само перейдёт на микрофон. " +
                 "Если реакции нет, выбери «Микрофон»: он слышит звук из динамика. Нужно разрешение на запись звука; " +
                 "сам звук нигде не сохраняется — считается только громкость."
         )
         refreshSoundSrc()
+        refreshSoundMode()
+    }
+
+    private fun refreshSoundMode() {
+        val cur = prefs.getInt(Keys.SOUND_MODE, Defaults.SOUND_MODE)
+        for (t in modeRows) {
+            t.background = round(if (t.tag == cur) ACCENT_DARK else TAB_OFF, 12)
+        }
     }
 
     private fun refreshSoundSrc() {
@@ -575,6 +611,9 @@ class MainActivity : Activity() {
         val g = card(tab, "Свет и глубина")
         slider(g, "Размытие", Keys.BLUR, 0, 10, Defaults.BLUR)
         slider(g, "Свечение", Keys.GLOW, 0, 100, Defaults.GLOW, " %")
+        slider(g, "Мерцание", Keys.TWINKLE, 0, 100, Defaults.TWINKLE, " %")
+        slider(g, "Скорость мерцания", Keys.TWINKLE_SPEED, 20, 400, Defaults.TWINKLE_SPEED, " %")
+        switchRow(g, "Мерцание у всех эффектов", Keys.TWINKLE_ALL, false)
         slider(g, "Глубина и перспектива", Keys.DEPTH, 0, 100, Defaults.DEPTH, " %")
         slider(g, "Слоёв глубины", Keys.LAYERS, 1, 8, Defaults.LAYERS)
 

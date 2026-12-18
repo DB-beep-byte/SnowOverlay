@@ -20,6 +20,7 @@ class SoundMonitor(private val ctx: Context) {
     private var visualizer: Visualizer? = null
     private var record: AudioRecord? = null
     private var thread: Thread? = null
+    private var lp = 0f // состояние фильтра низких частот
 
     @Volatile
     private var running = false
@@ -40,20 +41,24 @@ class SoundMonitor(private val ctx: Context) {
         try {
             v = Visualizer(0) // 0 — общий выход: музыка, видео, уведомления
             val range = Visualizer.getCaptureSizeRange()
-            v.captureSize = 512.coerceIn(range[0], range[1])
+            v.captureSize = range[1] // длиннее окно — лучше видны низкие частоты
             v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                 override fun onWaveFormDataCapture(vis: Visualizer?, waveform: ByteArray?, rate: Int) {
                     if (waveform == null || waveform.isEmpty()) return
                     var sum = 0.0
+                    var bsum = 0.0
                     for (b in waveform) {
-                        val s = (b.toInt() and 0xFF) - 128
+                        val s = ((b.toInt() and 0xFF) - 128) / 128f
+                        lp += 0.02f * (s - lp) // ~150 Гц при 44,1 кГц
                         sum += s * s
+                        bsum += lp * lp
                     }
-                    OverlayState.soundLevel = (sqrt(sum / waveform.size) / 128.0).toFloat()
+                    OverlayState.soundLevel = sqrt(sum / waveform.size).toFloat()
+                    OverlayState.soundBass = sqrt(bsum / waveform.size).toFloat()
                 }
 
                 override fun onFftDataCapture(vis: Visualizer?, fft: ByteArray?, rate: Int) {}
-            }, Visualizer.getMaxCaptureRate() / 2, true, false)
+            }, Visualizer.getMaxCaptureRate(), true, false)
             v.enabled = true
             visualizer = v
             return true
@@ -91,17 +96,21 @@ class SoundMonitor(private val ctx: Context) {
             running = true
             val r = rec
             thread = Thread {
-                val buf = ShortArray(1024)
+                val buf = ShortArray(512)
                 while (running) {
                     val n = r.read(buf, 0, buf.size)
                     if (n < 0) break
                     if (n == 0) continue
                     var sum = 0.0
+                    var bsum = 0.0
                     for (i in 0 until n) {
-                        val s = buf[i] / 32768.0
+                        val s = buf[i] / 32768f
+                        lp += 0.06f * (s - lp) // ~150 Гц при 16 кГц
                         sum += s * s
+                        bsum += lp * lp
                     }
                     OverlayState.soundLevel = sqrt(sum / n).toFloat()
+                    OverlayState.soundBass = sqrt(bsum / n).toFloat()
                 }
             }.apply {
                 isDaemon = true
@@ -144,6 +153,8 @@ class SoundMonitor(private val ctx: Context) {
             }
         }
         thread = null
+        lp = 0f
         OverlayState.soundLevel = 0f
+        OverlayState.soundBass = 0f
     }
 }

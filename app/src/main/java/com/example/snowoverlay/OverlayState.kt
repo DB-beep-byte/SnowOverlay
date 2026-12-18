@@ -24,6 +24,10 @@ object OverlayState {
     @Volatile
     var soundLevel = 0f
 
+    /** Громкость только низких частот (бас) 0..1 — по ней ловится бит. */
+    @Volatile
+    var soundBass = 0f
+
     /** Что слушаем: null — сейчас не слушаем, "" — не получилось, иначе описание источника. */
     @Volatile
     var soundStatus: String? = null
