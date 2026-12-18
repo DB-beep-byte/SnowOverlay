@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -61,6 +62,7 @@ class OverlayService : Service() {
     private var monitor: SoundMonitor? = null
     private var monitorKey = -1
     private var monitorOk = false
+    private var zeroTicks = 0
     private var fgMic = false // сервис сейчас объявлен как «использует микрофон»
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -150,6 +152,22 @@ class OverlayService : Service() {
             monitorKey = c.soundSrc
             monitorOk = what != null
             OverlayState.soundStatus = what ?: ""
+            zeroTicks = 0
+        }
+
+        // «звук телефона» иногда включается, но молчит (Android не отдаёт данные): играет музыка, а уровень ровно 0 —
+        // тогда сами переходим на микрофон
+        val m = monitor
+        if (m != null && monitorOk && c.soundSrc == 0 && OverlayState.soundStatus == "звук телефона") {
+            val am = getSystemService(AudioManager::class.java)
+            if (am != null && am.isMusicActive && OverlayState.soundLevel == 0f) zeroTicks++ else zeroTicks = 0
+            if (zeroTicks >= 3) {
+                zeroTicks = 0
+                val what = m.start(1)
+                monitorOk = what != null
+                OverlayState.soundStatus =
+                    if (what != null) "микрофон (звук телефона не отдаёт данные)" else ""
+            }
         }
     }
 

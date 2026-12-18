@@ -146,6 +146,8 @@ class OverlayView(context: Context) : View(context) {
     private var curEffect = 0
     private var snd = 0f      // сглаженная громкость 0..1
     private var beatCd = 0f
+    private var peakL = 0.05f // недавний максимум громкости — по нему подстраивается уровень
+    private var peakB = 0.02f
     private var avgB = 0f     // средний уровень баса — бит это всплеск над ним
     private var holdT = 0f    // сколько ещё частицы стоят после бита
     private var surge = 0f    // рывок после остановки
@@ -382,13 +384,18 @@ class OverlayView(context: Context) : View(context) {
         var ts = 1f
         if (c.sound) {
             val pw = c.soundPower / 100f
-            val lvl = (OverlayState.soundLevel * 4f * pw).coerceIn(0f, 1f)
+            // автоусиление: уровень считается от недавнего максимума, поэтому тихая музыка работает так же, как громкая
+            val rawL = OverlayState.soundLevel
+            val rawB = OverlayState.soundBass
+            peakL = max(rawL, peakL * (1f - 0.15f * dt)).coerceAtLeast(0.01f)
+            peakB = max(rawB, peakB * (1f - 0.15f * dt)).coerceAtLeast(0.005f)
+            val lvl = (rawL / peakL * pw * 1.2f).coerceIn(0f, 1f)
             snd += (lvl - snd) * min(1f, (if (lvl > snd) 14f else 3.5f) * dt)
-            val xb = (OverlayState.soundBass * 8f * pw).coerceIn(0f, 1.5f)
+            val xb = (rawB / peakB * pw).coerceIn(0f, 1.5f)
             avgB += (xb - avgB) * min(1f, (if (xb > avgB) 4f else 1.2f) * dt)
             beatCd -= dt
             flash = max(0f, flash - 5f * dt)
-            if (beatCd <= 0f && xb > 0.12f && xb > avgB * 1.4f + 0.05f) {
+            if (beatCd <= 0f && xb > 0.3f && xb > avgB * 1.3f + 0.08f) {
                 beatCd = 0.22f
                 flash = 1f
                 when (c.soundMode) {
@@ -430,6 +437,8 @@ class OverlayView(context: Context) : View(context) {
             surgeArm = false
             tsNow = 1f
             avgB = 0f
+            peakL = 0.05f
+            peakB = 0.02f
         }
         val mdt = dt * ts // время движения частиц (замедляется/останавливается под звук)
         val sizePulse = 1f + boost * 0.5f

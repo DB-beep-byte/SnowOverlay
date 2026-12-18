@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.snowoverlay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "2.6"
+        versionCode = 9
+        versionName = "2.7"
     }
 
     // Фиксированный ключ: каждая сборка подписана одинаково, поэтому новый APK
